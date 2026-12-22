@@ -115,7 +115,7 @@ Both the HTTP endpoint and stdio package expose the same tools:
 - Time entries: `list_task_time_entries`, `get_time_entry`, `create_time_entry`, `update_time_entry`
 - Comments: `list_task_comments`, `create_task_comment`, `update_task_comment`, `delete_task_comment`
 - Labels: `list_workspace_labels`, `create_label`, `attach_label_to_task`, `detach_label_from_task`, `delete_label`
-- Assets: `get_asset`
+- Assets: `get_asset`, `create_task_image_upload`, `finalize_task_image_upload`
 - Task relations: `create_task_relation`, `get_task_relations`, `delete_task_relation`
 
 Use `get_task_by_ticket_id` with a key such as `KAN-12` to fetch one task directly. If the same key identifies multiple accessible tasks, pass `workspaceId` or `projectId` to select one.
@@ -136,6 +136,21 @@ or `null` to clear the value. Dates use `YYYY-MM-DD`.
 comment. It returns PNG, JPEG, GIF, and WebP images up to 7 MiB as image content,
 and only the type and size of other files. Kaneo uses just the ID from a URL and
 always reads from the connected instance. Private assets need `task:read`.
+
+### Upload an image
+
+Uploads need `task:update` and [object storage](/core/installation/object-storage-and-image-uploads).
+File bytes go straight from your client to storage, not through MCP:
+
+1. Call `create_task_image_upload` with the task ID, filename, content type, exact size in bytes, and whether the image is for a `description` or `comment`.
+2. Send the bytes to the returned `uploadUrl` before it expires, using the returned `headers`:
+
+   ```bash
+   curl -X PUT -H "Content-Type: image/png" --upload-file screenshot.png "<uploadUrl>"
+   ```
+
+3. Call `finalize_task_image_upload` with the returned `key` and the same file details.
+4. Add the returned URL to the description or comment as `![alt](url)`.
 
 ## Debugging
 

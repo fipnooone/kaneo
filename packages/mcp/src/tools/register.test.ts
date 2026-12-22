@@ -527,6 +527,40 @@ describe("registerTools", () => {
     });
   });
 
+  it("maps both image upload steps to the task's REST routes", async () => {
+    const { server, tools } = createServerMock();
+    const client = { json: vi.fn().mockResolvedValue({}) };
+    registerTools(server as never, { client: client as never });
+    const file = {
+      filename: "shot.png",
+      contentType: "image/png",
+      size: 3,
+      surface: "description",
+    };
+
+    await tools
+      .get("create_task_image_upload")
+      ?.handler({ taskId: "task/1", ...file });
+    await tools
+      .get("finalize_task_image_upload")
+      ?.handler({ taskId: "task/1", key: "object-key", ...file });
+
+    expect(
+      client.json.mock.calls.map(([path, init]) => [
+        init.method,
+        path,
+        JSON.parse(init.body),
+      ]),
+    ).toEqual([
+      ["PUT", "/api/task/image-upload/task%2F1", file],
+      [
+        "POST",
+        "/api/task/image-upload/task%2F1/finalize",
+        { key: "object-key", ...file },
+      ],
+    ]);
+  });
+
   it("returns saved progress when the overall deletion deadline expires", async () => {
     const { server, tools } = createServerMock();
     const controller = new AbortController();

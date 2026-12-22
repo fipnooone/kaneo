@@ -123,7 +123,7 @@ For headless or sandboxed environments where opening a browser is impractical, s
 - Time entries: `list_task_time_entries`, `get_time_entry`, `create_time_entry`, `update_time_entry`
 - Comments: `list_task_comments`, `create_task_comment`, `update_task_comment`, `delete_task_comment`
 - Labels: `list_workspace_labels`, `create_label`, `attach_label_to_task`, `detach_label_from_task`, `delete_label`
-- Assets: `get_asset`
+- Assets: `get_asset`, `create_task_image_upload`, `finalize_task_image_upload`
 - Task relations: `create_task_relation`, `get_task_relations`, `delete_task_relation`
 
 Call `list_project_columns` before setting a status: the column slugs it
@@ -141,6 +141,11 @@ Call `get_asset` with an asset ID or `/api/asset/<id>` URL from a description or
 comment to view an image. PNG, JPEG, GIF, and WebP images up to 7 MiB are
 returned; other files return only their type and size. Only the ID is used from a
 URL, and reading private assets needs `task:read`.
+To add an image, call `create_task_image_upload`, `PUT` the bytes to the returned
+`uploadUrl` with the returned `headers`, then call `finalize_task_image_upload`
+with the `key` and the same file details. Reference the returned URL in a
+description or comment. Uploads need `task:update` and configured object storage,
+and the client must be able to reach that storage directly.
 
 ## Releasing
 

@@ -978,6 +978,50 @@ export function registerTools(
     async (args) => runResult(() => getAsset(client, args.asset)),
   );
 
+  const imageUploadSchema = z.object({
+    taskId: nonEmptyString,
+    filename: nonEmptyString,
+    contentType: nonEmptyString.describe("MIME type, such as image/png"),
+    size: z.number().int().positive().describe("Exact file size in bytes"),
+    surface: z
+      .enum(["description", "comment"])
+      .describe("Where the image will be used"),
+  });
+
+  registerTool(
+    "create_task_image_upload",
+    {
+      description:
+        "Start an image upload for a task. Returns key, uploadUrl, and headers. PUT the file bytes directly to uploadUrl with those headers before it expires, then call finalize_task_image_upload. Do not send file bytes through MCP.",
+      inputSchema: imageUploadSchema,
+    },
+    async ({ taskId, ...body }) =>
+      run(() =>
+        client.json(`/api/task/image-upload/${encodeURIComponent(taskId)}`, {
+          method: "PUT",
+          body: JSON.stringify(body),
+        }),
+      ),
+  );
+
+  registerTool(
+    "finalize_task_image_upload",
+    {
+      description:
+        "Finish an image upload after the bytes are in storage. Pass the key and the same file details used to create it. Returns the asset ID and URL; reference it as ![alt](url) in the task description or comment.",
+      inputSchema: imageUploadSchema.extend({
+        key: nonEmptyString.describe("Key from create_task_image_upload"),
+      }),
+    },
+    async ({ taskId, ...body }) =>
+      run(() =>
+        client.json(
+          `/api/task/image-upload/${encodeURIComponent(taskId)}/finalize`,
+          { method: "POST", body: JSON.stringify(body) },
+        ),
+      ),
+  );
+
   registerTool(
     "list_notifications",
     {
