@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import {
   afterEach,
@@ -12,15 +13,32 @@ import db, { schema } from "../../apps/api/src/database";
 import { createApp } from "../../apps/api/src/index";
 import { signUpWithSession } from "./helpers/auth-session";
 import { resetTestDatabase } from "./helpers/database";
-import { createWorkspaceMember } from "./helpers/fixtures";
+import {
+  createProjectFixture,
+  createWorkspaceMember,
+} from "./helpers/fixtures";
+
+const { readObject } = vi.hoisted(() => ({
+  readObject: vi.fn(async () => ({
+    body: new Uint8Array([1, 2, 3]),
+    contentType: "image/png",
+    contentLength: 3,
+  })),
+}));
+vi.mock("../../apps/api/src/storage/s3", async (original) => ({
+  ...(await original<object>()),
+  getPrivateObject: readObject,
+}));
 
 const versions = ["2025-06-18", "2026-07-28"];
 
-async function fixture() {
+async function fixture(
+  permissions: Record<string, string[]> = { project: ["read"] },
+) {
   const { app } = createApp();
   const { user, workspace } = await createWorkspaceMember();
   const key = await auth.api.createApiKey({
-    body: { userId: user.id, permissions: { project: ["read"] } },
+    body: { userId: user.id, permissions },
   });
   const originalFetch = globalThis.fetch;
   const forwarded: Headers[] = [];
@@ -83,12 +101,23 @@ async function result(response: Response) {
     ?.slice(6);
   return (
     JSON.parse(data ?? text) as {
-      result: { isError?: boolean; content: Array<{ text: string }> };
+      result: {
+        isError?: boolean;
+        content: Array<{
+          type: string;
+          text: string;
+          data?: string;
+          mimeType?: string;
+        }>;
+      };
     }
   ).result;
 }
 
-beforeEach(resetTestDatabase);
+beforeEach(async () => {
+  await resetTestDatabase();
+  readObject.mockClear();
+});
 afterEach(() => vi.unstubAllGlobals());
 
 describe.each(versions)("MCP API-key transport %s", (version) => {
@@ -194,6 +223,55 @@ describe.each(versions)("MCP API-key transport %s", (version) => {
         }
       }
       expect(forwarded).toHaveLength(0);
+    },
+  );
+
+  it.each([
+    { permissions: { task: ["read"] }, allowed: true },
+    { permissions: { project: ["read"] }, allowed: false },
+  ])(
+    "reads a private asset only when the key grants task:read ($allowed)",
+    async ({ permissions, allowed }) => {
+      const { app, user, workspace, key, forwarded } =
+        await fixture(permissions);
+      const { project } = await createProjectFixture({
+        workspaceId: workspace.id,
+      });
+      const [asset] = await db
+        .insert(schema.assetTable)
+        .values({
+          workspaceId: workspace.id,
+          projectId: project.id,
+          objectKey: randomUUID(),
+          filename: "private.png",
+          mimeType: "image/png",
+          size: 3,
+          surface: "description",
+          createdBy: user.id,
+        })
+        .returning();
+      expect((await app.request(`/api/asset/${asset.id}`)).status).toBe(401);
+
+      const read = await result(
+        await app.request(
+          request(version, { "x-api-key": key.key }, "get_asset", {
+            asset: `https://elsewhere.example/api/asset/${asset.id}`,
+          }),
+        ),
+      );
+
+      expect(forwarded).toHaveLength(1);
+      expect(forwarded[0].get("x-api-key")).toBe(key.key);
+      if (allowed) {
+        expect(read.isError).not.toBe(true);
+        expect(read.content).toEqual([
+          { type: "image", data: "AQID", mimeType: "image/png" },
+        ]);
+      } else {
+        expect(read.isError).toBe(true);
+        expect(read.content[0].text).toMatch(/insufficient.*permission/i);
+        expect(readObject).not.toHaveBeenCalled();
+      }
     },
   );
 

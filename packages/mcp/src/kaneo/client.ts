@@ -8,6 +8,16 @@ export type Json =
   | Json[]
   | { [key: string]: Json };
 
+async function readBody(res: Response): Promise<unknown> {
+  const text = await res.text();
+  if (!text) return null;
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return text;
+  }
+}
+
 export class KaneoClient {
   readonly baseUrl: string;
   private readonly auth: AuthService;
@@ -51,17 +61,13 @@ export class KaneoClient {
   }
 
   async json<T = Json>(path: string, init?: RequestInit): Promise<T> {
+    return (await readBody(await this.fetch(path, init))) as T;
+  }
+
+  async fetch(path: string, init?: RequestInit): Promise<Response> {
     const res = await this.authorizedFetch(path, init);
-    const text = await res.text();
-    let body: unknown = null;
-    if (text) {
-      try {
-        body = JSON.parse(text) as unknown;
-      } catch {
-        body = text;
-      }
-    }
     if (!res.ok) {
+      const body = await readBody(res);
       let detail: string;
       if (
         typeof body === "object" &&
@@ -84,6 +90,6 @@ export class KaneoClient {
           : "";
       throw new Error(`${path}: ${detail}${code}`);
     }
-    return body as T;
+    return res;
   }
 }

@@ -115,6 +115,7 @@ Both the HTTP endpoint and stdio package expose the same tools:
 - Time entries: `list_task_time_entries`, `get_time_entry`, `create_time_entry`, `update_time_entry`
 - Comments: `list_task_comments`, `create_task_comment`, `update_task_comment`, `delete_task_comment`
 - Labels: `list_workspace_labels`, `create_label`, `attach_label_to_task`, `detach_label_from_task`, `delete_label`
+- Assets: `get_asset`
 - Task relations: `create_task_relation`, `get_task_relations`, `delete_task_relation`
 
 Use `get_task_by_ticket_id` with a key such as `KAN-12` to fetch one task directly. If the same key identifies multiple accessible tasks, pass `workspaceId` or `projectId` to select one.
@@ -130,6 +131,11 @@ tools expect. Time entries have no delete endpoint on the API, so there is no
 `get_task_custom_field_values` for one task's values. `set_task_custom_field_value`
 takes a string, number, or boolean, an array of options for a multiselect field,
 or `null` to clear the value. Dates use `YYYY-MM-DD`.
+
+`get_asset` takes an asset ID or a `/api/asset/<id>` URL from a description or
+comment. It returns PNG, JPEG, GIF, and WebP images up to 7 MiB as image content,
+and only the type and size of other files. Kaneo uses just the ID from a URL and
+always reads from the connected instance. Private assets need `task:read`.
 
 ## Debugging
 

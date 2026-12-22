@@ -123,6 +123,7 @@ For headless or sandboxed environments where opening a browser is impractical, s
 - Time entries: `list_task_time_entries`, `get_time_entry`, `create_time_entry`, `update_time_entry`
 - Comments: `list_task_comments`, `create_task_comment`, `update_task_comment`, `delete_task_comment`
 - Labels: `list_workspace_labels`, `create_label`, `attach_label_to_task`, `detach_label_from_task`, `delete_label`
+- Assets: `get_asset`
 - Task relations: `create_task_relation`, `get_task_relations`, `delete_task_relation`
 
 Call `list_project_columns` before setting a status: the column slugs it
@@ -136,6 +137,10 @@ Time entries have no delete endpoint on the API, so there is no
 Call `list_project_custom_fields` for the field IDs and options
 `set_task_custom_field_value` expects. Pass multiselect values as an array of
 options, dates as `YYYY-MM-DD`, and `null` to clear a value.
+Call `get_asset` with an asset ID or `/api/asset/<id>` URL from a description or
+comment to view an image. PNG, JPEG, GIF, and WebP images up to 7 MiB are
+returned; other files return only their type and size. Only the ID is used from a
+URL, and reading private assets needs `task:read`.
 
 ## Releasing
 

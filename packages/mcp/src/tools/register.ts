@@ -3,11 +3,14 @@ import { z } from "zod";
 import { encodeCustomFieldValue } from "../kaneo/custom-field-value.js";
 import { buildFullTaskUpdateBody } from "../kaneo/task-helpers.js";
 import { errorResult, textResult } from "../utils/mcp-result.js";
+import { getAsset } from "./get-asset.js";
 import { getCurrentUser } from "./get-current-user.js";
 
 export type ToolClient = {
   readonly usingApiKey?: boolean;
   json<T = unknown>(path: string, init?: RequestInit): Promise<T>;
+  /** Resolves only for successful responses and leaves the body unread. */
+  fetch(path: string, init?: RequestInit): Promise<Response>;
 };
 export type ToolRegistrar = {
   registerTool(
@@ -40,12 +43,14 @@ const hexColorSchema = z
     "Expected a hex color like #FF6600",
   );
 
+function runResult(fn: () => Promise<CallToolResult>): Promise<CallToolResult> {
+  return fn().catch((e: unknown) =>
+    errorResult(e instanceof Error ? e.message : String(e)),
+  );
+}
+
 function run(fn: () => Promise<unknown>): Promise<CallToolResult> {
-  return fn()
-    .then((data) => textResult(data))
-    .catch((e: unknown) =>
-      errorResult(e instanceof Error ? e.message : String(e)),
-    );
+  return runResult(async () => textResult(await fn()));
 }
 
 export function registerTools(
@@ -959,6 +964,18 @@ export function registerTools(
       run(() =>
         client.json(`/api/activity/${encodeURIComponent(args.taskId)}`),
       ),
+  );
+
+  registerTool(
+    "get_asset",
+    {
+      description:
+        "Read an image referenced in a task description or comment. PNG, JPEG, GIF, and WebP up to 7 MiB are returned as image content; other files return only their type and size.",
+      inputSchema: z.object({
+        asset: nonEmptyString.describe("Asset ID or /api/asset/<id> URL"),
+      }),
+    },
+    async (args) => runResult(() => getAsset(client, args.asset)),
   );
 
   registerTool(

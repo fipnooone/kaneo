@@ -26,6 +26,16 @@ export function toMcpToolRegistrar(server: ShapeToolServer): McpToolRegistrar {
   };
 }
 
+async function readBody(res: Response): Promise<unknown> {
+  const text = await res.text();
+  if (!text) return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
+
 class ApiClient {
   constructor(
     private baseUrl: string,
@@ -34,6 +44,10 @@ class ApiClient {
   ) {}
 
   async json<T = unknown>(path: string, init?: RequestInit): Promise<T> {
+    return (await readBody(await this.fetch(path, init))) as T;
+  }
+
+  async fetch(path: string, init?: RequestInit): Promise<Response> {
     const headers = new Headers(init?.headers);
     if (this.usingApiKey) {
       headers.set("x-api-key", this.token);
@@ -53,16 +67,8 @@ class ApiClient {
         : AbortSignal.timeout(10_000),
     });
 
-    const text = await res.text();
-    let body: unknown = null;
-    if (text) {
-      try {
-        body = JSON.parse(text);
-      } catch {
-        body = text;
-      }
-    }
     if (!res.ok) {
+      const body = await readBody(res);
       const detail =
         typeof body === "object" && body !== null && "message" in body
           ? (body as { message: string }).message
@@ -71,7 +77,7 @@ class ApiClient {
             : `HTTP ${res.status}`;
       throw new Error(`${path}: ${detail}`);
     }
-    return body as T;
+    return res;
   }
 }
 
