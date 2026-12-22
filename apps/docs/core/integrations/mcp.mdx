@@ -150,7 +150,7 @@ File bytes go straight from your client to storage, not through MCP:
    ```
 
 3. Call `finalize_task_image_upload` with the returned `key` and the same file details.
-4. Add the returned URL to the description or comment as `![alt](url)`.
+4. Add the returned URL to the description or comment as `![alt](url)`. If it has an internal origin because the server's `KANEO_API_URL` is unset, use your public API origin with the returned `id`.
 
 ## Debugging
 

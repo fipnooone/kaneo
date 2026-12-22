@@ -62,6 +62,8 @@ class ApiClient {
     const res = await fetch(url, {
       ...init,
       headers,
+      // Fetch strips Authorization on cross-origin redirects, but not x-api-key.
+      redirect: "error",
       signal: init?.signal
         ? AbortSignal.any([init.signal, AbortSignal.timeout(10_000)])
         : AbortSignal.timeout(10_000),

@@ -44,12 +44,11 @@ async function fixture(
   const key = await auth.api.createApiKey({
     body: { userId: user.id, permissions },
   });
-  const originalFetch = globalThis.fetch;
   const forwarded: Headers[] = [];
   vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input));
     if (url.origin !== "http://127.0.0.1:1337")
-      return originalFetch(input, init);
+      throw new Error(`Unexpected fetch to ${url.origin}`);
     forwarded.push(new Headers(init?.headers));
     return app.request(`${url.pathname}${url.search}`, init);
   });
@@ -107,12 +106,7 @@ async function result(response: Response) {
     JSON.parse(data ?? text) as {
       result: {
         isError?: boolean;
-        content: Array<{
-          type: string;
-          text: string;
-          data?: string;
-          mimeType?: string;
-        }>;
+        content: Array<{ text: string }>;
       };
     }
   ).result;
@@ -175,6 +169,91 @@ describe.each(versions)("MCP API-key transport %s", (version) => {
     },
   );
 
+  it.each([
+    { permissions: { task: ["read"] }, allowed: true },
+    { permissions: { project: ["read"] }, allowed: false },
+  ])(
+    "reads a private asset only when the key grants task:read ($allowed)",
+    async ({ permissions, allowed }) => {
+      const { app, user, workspace, key, forwarded } =
+        await fixture(permissions);
+      const { project } = await createProjectFixture({
+        workspaceId: workspace.id,
+      });
+      const [asset] = await db
+        .insert(schema.assetTable)
+        .values({
+          workspaceId: workspace.id,
+          projectId: project.id,
+          objectKey: randomUUID(),
+          filename: "private.png",
+          mimeType: "image/png",
+          size: 3,
+          surface: "description",
+          createdBy: user.id,
+        })
+        .returning();
+      expect((await app.request(`/api/asset/${asset.id}`)).status).toBe(401);
+
+      const read = await result(
+        await app.request(
+          request(version, { "x-api-key": key.key }, "get_asset", {
+            asset: `https://elsewhere.example/api/asset/${asset.id}`,
+          }),
+        ),
+      );
+
+      expect(forwarded).toHaveLength(1);
+      expect(forwarded[0].get("x-api-key")).toBe(key.key);
+      if (allowed) {
+        expect(read.isError).not.toBe(true);
+        expect(read.content).toEqual([
+          { type: "image", data: "AQID", mimeType: "image/png" },
+        ]);
+      } else {
+        expect(read.isError).toBe(true);
+        expect(read.content[0].text).toMatch(/insufficient.*permission/i);
+        expect(readObject).not.toHaveBeenCalled();
+      }
+    },
+  );
+
+  it("accepts a session bearer but never lets a cookie rescue absent, empty or mixed credentials", async () => {
+    const { app } = await fixture();
+    const { cookies, userId } = await signUpWithSession(app, {
+      email: "mcp@example.com",
+      name: "MCP user",
+    });
+    const session = await auth.api.getSession({
+      headers: new Headers({ cookie: cookies }),
+    });
+    if (!session) throw new Error("Expected test session");
+    const authorization = `Bearer ${session.session.token}`;
+    const whoami = await result(
+      await app.request(request(version, { authorization })),
+    );
+    expect(whoami.isError).not.toBe(true);
+    expect(JSON.parse(whoami.content[0].text)).toMatchObject({ id: userId });
+    const rejected: Record<string, string>[] = [
+      {},
+      { "x-api-key": "" },
+      { authorization: "" },
+      { authorization: "Bearer unknown" },
+      { authorization, "x-api-key": "" },
+      { authorization, "x-api-key": "unknown" },
+    ];
+    for (const headers of rejected) {
+      expect(
+        (await app.request(request(version, { cookie: cookies, ...headers })))
+          .status,
+      ).toBe(401);
+    }
+  });
+});
+
+describe("MCP API-key permissions", () => {
+  const version = "2026-07-28";
+
   it.each(["invalid", "expired", "disabled", "banned", "quota", "rate"])(
     "rejects %s keys at preflight",
     async (state) => {
@@ -230,55 +309,6 @@ describe.each(versions)("MCP API-key transport %s", (version) => {
         }
       }
       expect(forwarded).toHaveLength(0);
-    },
-  );
-
-  it.each([
-    { permissions: { task: ["read"] }, allowed: true },
-    { permissions: { project: ["read"] }, allowed: false },
-  ])(
-    "reads a private asset only when the key grants task:read ($allowed)",
-    async ({ permissions, allowed }) => {
-      const { app, user, workspace, key, forwarded } =
-        await fixture(permissions);
-      const { project } = await createProjectFixture({
-        workspaceId: workspace.id,
-      });
-      const [asset] = await db
-        .insert(schema.assetTable)
-        .values({
-          workspaceId: workspace.id,
-          projectId: project.id,
-          objectKey: randomUUID(),
-          filename: "private.png",
-          mimeType: "image/png",
-          size: 3,
-          surface: "description",
-          createdBy: user.id,
-        })
-        .returning();
-      expect((await app.request(`/api/asset/${asset.id}`)).status).toBe(401);
-
-      const read = await result(
-        await app.request(
-          request(version, { "x-api-key": key.key }, "get_asset", {
-            asset: `https://elsewhere.example/api/asset/${asset.id}`,
-          }),
-        ),
-      );
-
-      expect(forwarded).toHaveLength(1);
-      expect(forwarded[0].get("x-api-key")).toBe(key.key);
-      if (allowed) {
-        expect(read.isError).not.toBe(true);
-        expect(read.content).toEqual([
-          { type: "image", data: "AQID", mimeType: "image/png" },
-        ]);
-      } else {
-        expect(read.isError).toBe(true);
-        expect(read.content[0].text).toMatch(/insufficient.*permission/i);
-        expect(readObject).not.toHaveBeenCalled();
-      }
     },
   );
 
@@ -360,37 +390,4 @@ describe.each(versions)("MCP API-key transport %s", (version) => {
       ]);
     },
   );
-
-  it("accepts a session bearer but never lets a cookie rescue absent, empty or mixed credentials", async () => {
-    const { app } = await fixture();
-    const { cookies, userId } = await signUpWithSession(app, {
-      email: "mcp@example.com",
-      name: "MCP user",
-    });
-    const session = await auth.api.getSession({
-      headers: new Headers({ cookie: cookies }),
-    });
-    if (!session) throw new Error("Expected test session");
-    const authorization = `Bearer ${session.session.token}`;
-    const whoami = await result(
-      await app.request(request(version, { authorization })),
-    );
-    expect(whoami.isError).not.toBe(true);
-    expect(JSON.parse(whoami.content[0].text)).toMatchObject({ id: userId });
-    const rejected: Record<string, string>[] = [
-      {},
-      { "x-api-key": "" },
-      { authorization: "" },
-      { authorization: "Bearer unknown" },
-      { authorization, "x-api-key": "" },
-      { authorization: "", "x-api-key": "unknown" },
-      { authorization, "x-api-key": "unknown" },
-    ];
-    for (const headers of rejected) {
-      expect(
-        (await app.request(request(version, { cookie: cookies, ...headers })))
-          .status,
-      ).toBe(401);
-    }
-  });
 });

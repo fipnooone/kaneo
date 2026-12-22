@@ -144,7 +144,9 @@ URL, and reading private assets needs `task:read`.
 To add an image, call `create_task_image_upload`, `PUT` the bytes to the returned
 `uploadUrl` with the returned `headers`, then call `finalize_task_image_upload`
 with the `key` and the same file details. Reference the returned URL in a
-description or comment. Uploads need `task:update` and configured object storage,
+description or comment. If it has an internal origin because the server's
+`KANEO_API_URL` is unset, use your public API origin with the returned `id`.
+Uploads need `task:update` and configured object storage,
 and the client must be able to reach that storage directly.
 
 ## Releasing

@@ -1,3 +1,5 @@
+import { createServer, type RequestListener } from "node:http";
+import type { AddressInfo } from "node:net";
 import {
   afterEach,
   beforeEach,
@@ -16,12 +18,12 @@ type ToolCallback = (args: unknown) => Promise<{
   isError?: boolean;
 }>;
 
-function collectTools() {
+function collectTools(baseUrl = "http://api.test", usingApiKey = false) {
   const tools = new Map<string, ToolCallback>();
   const registrar: McpToolRegistrar = {
     registerTool: (name, _config, callback) => tools.set(name, callback),
   };
-  registerMcpTools(registrar, "http://api.test", "test-token");
+  registerMcpTools(registrar, baseUrl, "test-token", usingApiKey);
   return tools;
 }
 
@@ -57,7 +59,41 @@ function lastRequest() {
   };
 }
 
+async function listen(handler: RequestListener) {
+  const server = createServer(handler);
+  await new Promise<void>((resolve) =>
+    server.listen(0, "127.0.0.1", () => resolve()),
+  );
+  const { port } = server.address() as AddressInfo;
+  return {
+    origin: `http://127.0.0.1:${port}`,
+    [Symbol.asyncDispose]: () =>
+      new Promise<void>((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections();
+      }),
+  };
+}
+
 describe("MCP tool catalog", () => {
+  it("does not follow a cross-origin redirect with the API key", async () => {
+    vi.unstubAllGlobals();
+    // Records only whether the key arrived, never its value.
+    const keyReceived: boolean[] = [];
+    await using other = await listen((req, res) => {
+      keyReceived.push("x-api-key" in req.headers);
+      res.setHeader("content-type", "application/json").end("{}");
+    });
+    await using api = await listen((_req, res) => {
+      res.writeHead(307, { location: `${other.origin}/elsewhere` }).end();
+    });
+
+    const result = await collectTools(api.origin, true).get("whoami")?.({});
+
+    expect(keyReceived).toEqual([]);
+    expect(result?.isError).toBe(true);
+  });
+
   it("resolves workspace members", async () => {
     await call("list_workspace_members", { workspaceId: "ws 1" });
 

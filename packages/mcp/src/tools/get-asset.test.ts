@@ -1,3 +1,7 @@
+import {
+  ReadBuffer,
+  serializeMessage,
+} from "@modelcontextprotocol/sdk/shared/stdio.js";
 import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { KaneoClient } from "../kaneo/client.js";
@@ -32,8 +36,8 @@ function setup(response: () => Response) {
   };
 }
 
-function image(contentType: string) {
-  return new Response(pngBytes, { headers: { "content-type": contentType } });
+function image(contentType: string, bytes = pngBytes) {
+  return new Response(bytes, { headers: { "content-type": contentType } });
 }
 
 afterEach(() => vi.unstubAllGlobals());
@@ -145,19 +149,18 @@ describe("get_asset", () => {
     },
   );
 
-  it("fits an image at the cap in one default-sized stdio message", async () => {
-    const { call } = setup(
-      () =>
-        new Response(new Uint8Array(MAX_ASSET_BYTES), {
-          headers: { "content-type": "image/png" },
-        }),
-    );
-
+  it("delivers a 7 MiB image intact through default SDK stdio framing", async () => {
+    const bytes = Buffer.alloc(7 * 1024 * 1024, "ABC");
+    const { call } = setup(() => image("image/png", bytes));
     const result = await call("asset-1");
-
-    expect(result.isError).not.toBe(true);
-    // STDIO_DEFAULT_MAX_BUFFER_SIZE in the SDK client is 10 MiB.
-    expect(JSON.stringify(result).length).toBeLessThan(10 * 1024 * 1024);
+    const message = serializeMessage({ jsonrpc: "2.0", id: 1, result });
+    const stdio = new ReadBuffer();
+    stdio.append(Buffer.from(message));
+    // 7 MiB is 2,446,677 "ABC" groups plus one trailing "A".
+    const data = `${"QUJD".repeat(2_446_677)}QQ==`;
+    expect(stdio.readMessage()).toMatchObject({
+      result: { content: [{ type: "image", data, mimeType: "image/png" }] },
+    });
   });
 
   it("reports the API's reason when access is denied", async () => {
