@@ -84,12 +84,15 @@ describe("MCP tool catalog", () => {
       keyReceived.push("x-api-key" in req.headers);
       res.setHeader("content-type", "application/json").end("{}");
     });
-    await using api = await listen((_req, res) => {
+    let apiKeyPresent = false;
+    await using api = await listen((req, res) => {
+      apiKeyPresent = "x-api-key" in req.headers;
       res.writeHead(307, { location: `${other.origin}/elsewhere` }).end();
     });
 
     const result = await collectTools(api.origin, true).get("whoami")?.({});
 
+    expect(apiKeyPresent).toBe(true);
     expect(keyReceived).toEqual([]);
     expect(result?.isError).toBe(true);
   });

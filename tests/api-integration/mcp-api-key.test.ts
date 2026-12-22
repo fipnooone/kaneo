@@ -218,6 +218,85 @@ describe.each(versions)("MCP API-key transport %s", (version) => {
     },
   );
 
+  it.each([
+    { permissions: { task: ["read", "update"] }, allowed: true },
+    { permissions: { task: ["read"] }, allowed: false },
+  ])(
+    "uploads a task image only when the key grants task:update ($allowed)",
+    async ({ permissions, allowed }) => {
+      vi.stubEnv("S3_ENDPOINT", "https://storage.example.test");
+      vi.stubEnv("S3_BUCKET", "local-test-bucket");
+      vi.stubEnv("S3_ACCESS_KEY_ID", "local-test-key");
+      vi.stubEnv("S3_SECRET_ACCESS_KEY", "local-test-secret");
+      const send = vi
+        .spyOn(S3Client.prototype, "send")
+        .mockResolvedValue({ ContentLength: 3, ContentType: "image/png" });
+      const { app, user, workspace, key } = await fixture(permissions);
+      const { project } = await createProjectFixture({
+        workspaceId: workspace.id,
+      });
+      const [task] = await db
+        .insert(schema.taskTable)
+        .values({ title: "Upload task", projectId: project.id })
+        .returning();
+      const call = async (name: string, args: object) =>
+        result(
+          await app.request(
+            request(version, { "x-api-key": key.key }, name, args),
+          ),
+        );
+      const file = {
+        taskId: task.id,
+        filename: "shot.png",
+        contentType: "image/png",
+        size: 3,
+        surface: "comment",
+      };
+
+      const created = await call("create_task_image_upload", file);
+      if (!allowed) {
+        const finalized = await call("finalize_task_image_upload", {
+          ...file,
+          key: "any",
+        });
+        for (const denied of [created, finalized]) {
+          expect(denied.isError).toBe(true);
+          expect(denied.content[0].text).toMatch(/insufficient.*scope/i);
+        }
+        expect(send).not.toHaveBeenCalled();
+        return;
+      }
+
+      const upload = JSON.parse(created.content[0].text);
+      expect(new URL(upload.uploadUrl).origin).toBe(
+        "https://storage.example.test",
+      );
+      expect(upload.headers).toEqual({ "Content-Type": "image/png" });
+      // The bytes go straight to storage, so issuing a URL must not touch it.
+      expect(send).not.toHaveBeenCalled();
+
+      const finalized = await call("finalize_task_image_upload", {
+        ...file,
+        key: upload.key,
+      });
+      expect(send).toHaveBeenCalledOnce();
+      expect(send.mock.calls[0][0]).toBeInstanceOf(HeadObjectCommand);
+      const stored = JSON.parse(finalized.content[0].text);
+      expect(await db.select().from(schema.assetTable)).toEqual([
+        expect.objectContaining({
+          id: stored.id,
+          taskId: task.id,
+          objectKey: upload.key,
+          surface: "comment",
+          createdBy: user.id,
+        }),
+      ]);
+      expect((await call("get_asset", { asset: stored.url })).content).toEqual([
+        { type: "image", data: "AQID", mimeType: "image/png" },
+      ]);
+    },
+  );
+
   it("accepts a session bearer but never lets a cookie rescue absent, empty or mixed credentials", async () => {
     const { app } = await fixture();
     const { cookies, userId } = await signUpWithSession(app, {
@@ -309,85 +388,6 @@ describe("MCP API-key permissions", () => {
         }
       }
       expect(forwarded).toHaveLength(0);
-    },
-  );
-
-  it.each([
-    { permissions: { task: ["read", "update"] }, allowed: true },
-    { permissions: { task: ["read"] }, allowed: false },
-  ])(
-    "uploads a task image only when the key grants task:update ($allowed)",
-    async ({ permissions, allowed }) => {
-      vi.stubEnv("S3_ENDPOINT", "https://storage.example.test");
-      vi.stubEnv("S3_BUCKET", "local-test-bucket");
-      vi.stubEnv("S3_ACCESS_KEY_ID", "local-test-key");
-      vi.stubEnv("S3_SECRET_ACCESS_KEY", "local-test-secret");
-      const send = vi
-        .spyOn(S3Client.prototype, "send")
-        .mockResolvedValue({ ContentLength: 3, ContentType: "image/png" });
-      const { app, user, workspace, key } = await fixture(permissions);
-      const { project } = await createProjectFixture({
-        workspaceId: workspace.id,
-      });
-      const [task] = await db
-        .insert(schema.taskTable)
-        .values({ title: "Upload task", projectId: project.id })
-        .returning();
-      const call = async (name: string, args: object) =>
-        result(
-          await app.request(
-            request(version, { "x-api-key": key.key }, name, args),
-          ),
-        );
-      const file = {
-        taskId: task.id,
-        filename: "shot.png",
-        contentType: "image/png",
-        size: 3,
-        surface: "comment",
-      };
-
-      const created = await call("create_task_image_upload", file);
-      if (!allowed) {
-        const finalized = await call("finalize_task_image_upload", {
-          ...file,
-          key: "any",
-        });
-        for (const denied of [created, finalized]) {
-          expect(denied.isError).toBe(true);
-          expect(denied.content[0].text).toMatch(/insufficient.*scope/i);
-        }
-        expect(send).not.toHaveBeenCalled();
-        return;
-      }
-
-      const upload = JSON.parse(created.content[0].text);
-      expect(new URL(upload.uploadUrl).origin).toBe(
-        "https://storage.example.test",
-      );
-      expect(upload.headers).toEqual({ "Content-Type": "image/png" });
-      // The bytes go straight to storage, so issuing a URL must not touch it.
-      expect(send).not.toHaveBeenCalled();
-
-      const finalized = await call("finalize_task_image_upload", {
-        ...file,
-        key: upload.key,
-      });
-      expect(send).toHaveBeenCalledOnce();
-      expect(send.mock.calls[0][0]).toBeInstanceOf(HeadObjectCommand);
-      const stored = JSON.parse(finalized.content[0].text);
-      expect(await db.select().from(schema.assetTable)).toEqual([
-        expect.objectContaining({
-          id: stored.id,
-          taskId: task.id,
-          objectKey: upload.key,
-          surface: "comment",
-          createdBy: user.id,
-        }),
-      ]);
-      expect((await call("get_asset", { asset: stored.url })).content).toEqual([
-        { type: "image", data: "AQID", mimeType: "image/png" },
-      ]);
     },
   );
 });
